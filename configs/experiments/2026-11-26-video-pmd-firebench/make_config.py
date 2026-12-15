@@ -1,7 +1,10 @@
 """Write video_train_firebench_v3_ou.yaml: two-block video PMD with a learned V3
 temporal baseline and a per-channel endpoint-pinned OU r-kernel, on FireBench; or,
 with --flat, video_train_firebench_v3_flat.yaml: the same model with independent
-("flat", per-frame white) r noise instead of OU, as the comparison run.
+("flat", per-frame white) r noise instead of OU, as the comparison run. With --interp,
+the same two runs with the plain interpolation baseline instead of V3 (linear in time,
+bicubic in space: two_block_spatial_upsample bicubic):
+video_train_firebench_interp_ou.yaml and (with --flat too) ..._interp_flat.yaml.
 
 Same model as ../2026-10-15-video-pmd-two-block-v3-baseline/video_train_ou.yaml
 (V3 + OU, no vortex shift), with the data, channels, normalization and calibration
@@ -18,6 +21,13 @@ Inputs:
     python -I make_config.py                  # placeholders for the calibration
     python -I make_config.py calibration.json # final config
     python -I make_config.py calibration.json --flat  # the V3 + flat comparison run
+    python -I make_config.py --interp                 # placeholder (calibrate_interp.py)
+    python -I make_config.py calibration_interp.json --interp         # interp + OU
+    python -I make_config.py calibration_interp.json --interp --flat  # interp + flat
+
+The interp runs have their own calibration (calibration_interp.json,
+calibrate_interp.py): without V3, r is the residual from linear interpolation and d the
+detail beyond the bicubic base, both larger than after V3, with longer correlations.
 """
 
 import json
@@ -40,6 +50,20 @@ VARIANTS = {
         exp_dir="/data/pmd/runs/video-pmd-firebench-v3-flat",
         max_epochs=20,
         name="firebench-two-block-v3-flat",
+    ),
+    # Interpolation baseline (linear in time, bicubic in space) instead of V3, with OU
+    # or flat r noise; 20 epochs each, like the V3 + flat run.
+    "interp_ou": dict(
+        yaml="video_train_firebench_interp_ou.yaml",
+        exp_dir="/data/pmd/runs/video-pmd-firebench-interp-ou",
+        max_epochs=20,
+        name="firebench-two-block-interp-ou",
+    ),
+    "interp_flat": dict(
+        yaml="video_train_firebench_interp_flat.yaml",
+        exp_dir="/data/pmd/runs/video-pmd-firebench-interp-flat",
+        max_epochs=20,
+        name="firebench-two-block-interp-flat",
     ),
 }
 V3_CKPT = "/data/pmd/v3_baseline/v3_firebench.pt"
@@ -93,12 +117,16 @@ def _block(d: dict, indent: int = 4) -> str:
 
 def main() -> int:
     stats = json.load(open(os.path.join(DATA, "norm_stats.json")))
-    args = [a for a in sys.argv[1:] if a != "--flat"]
-    variant = "flat" if "--flat" in sys.argv[1:] else "ou"
+    flags = {"--flat", "--interp"}
+    args = [a for a in sys.argv[1:] if a not in flags]
+    flat = "--flat" in sys.argv[1:]
+    interp = "--interp" in sys.argv[1:]
+    kernel = "flat" if flat else "ou"
+    variant = f"interp_{kernel}" if interp else kernel
     v = VARIANTS[variant]
     calib_path = args[0] if args else None
-    if variant == "flat" and not calib_path:
-        raise SystemExit("--flat needs calibration.json (no placeholder flat config)")
+    if flat and not calib_path:
+        raise SystemExit("--flat needs a calibration file (no placeholder flat config)")
     calib = json.load(open(calib_path)) if calib_path else PLACEHOLDER
     missing = [k for k in PLACEHOLDER if k not in calib]
     if missing:
@@ -109,11 +137,33 @@ def main() -> int:
         else "PLACEHOLDER calibration (sigma 1.0, OU 0.25): only for running the "
         "calibration scripts, NOT for training"
     )
+    # The baseline: the learned V3, or (--interp) the plain interpolation baseline,
+    # linear in time and bicubic (mean-preserving) in space.
+    baseline = (
+        "  two_block_spatial_upsample: bicubic"
+        if interp
+        else f"  v3_baseline_checkpoint: {V3_CKPT}\n  v3_detail_baseline: true"
+    )
+    v3_note = (
+        "Baseline: linear-in-time interpolation of the bicubic (mean-preserving) "
+        "upsampled\n# coarse endpoints; no V3."
+        if interp
+        else f"V3: {V3_CKPT} must be a V3 trained on these 5 channels (see README.md)."
+    )
+    base_name = "interpolation baseline (linear in time, bicubic in space)"
     if variant == "ou":
         r_noise = f"""  r_kernel: ou
   r_kernel_length_scale_by_channel:
 {_block(calib["r_kernel_length_scale_by_channel"])}"""
         what = "V3 learned baseline + per-channel OU r-kernel"
+    elif variant == "interp_ou":
+        r_noise = f"""  r_kernel: ou
+  r_kernel_length_scale_by_channel:
+{_block(calib["r_kernel_length_scale_by_channel"])}"""
+        what = f"{base_name} + per-channel OU r-kernel"
+    elif variant == "interp_flat":
+        r_noise = "  r_kernel: independent"
+        what = f"{base_name} + independent (flat) r-kernel"
     else:
         # Independent per-frame r noise, still pinned to 0 at the endpoints. The r/d
         # sigmas are per-frame marginal stds, so the same calibration applies.
@@ -134,7 +184,7 @@ def main() -> int:
 # 4 GPUs, measured 2026-11-29); val/test every 8 frames.
 # Normalization: train split, {stats['fine']['n_cases']} cases, every
 # {stats['frame_step']}th frame (norm_stats.json); fire_temp_excess in log1p(K) space.
-# V3: {V3_CKPT} must be a V3 trained on these 5 channels (see README.md).
+# {v3_note}
 experiment_dir: {v["exp_dir"]}
 max_epochs: {v["max_epochs"]}
 validate_using_ema: true
@@ -184,8 +234,7 @@ model:
   two_block: true
 {r_noise}
   d_kernel: independent
-  v3_baseline_checkpoint: {V3_CKPT}
-  v3_detail_baseline: true
+{baseline}
   r_sigma_data_by_channel:
 {_block(calib["r_sigma_data_by_channel"])}
   d_sigma_data_by_channel:
