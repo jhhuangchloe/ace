@@ -84,6 +84,18 @@ WAIT=1 bash configs/experiments/2026-11-26-video-pmd-firebench/train_rstt.sh   #
 #    one run per model and fire -> /data/pmd/runs/eval-firebench-v3-<model>/.
 python -I configs/experiments/2026-11-26-video-pmd-firebench/make_inference_config.py
 bash configs/experiments/2026-11-26-video-pmd-firebench/run_inference_small.sh
+#    Full test set (all 13 u18 fires, 18 clips each = frames 0-144, 4 members): V3 + OU
+#    on GPU 0 and V3 + flat on GPU 1 at once, fires one after another (PAIRS to change).
+python -I configs/experiments/2026-11-26-video-pmd-firebench/make_inference_config.py --full
+bash configs/experiments/2026-11-26-video-pmd-firebench/run_inference_full.sh
+
+# 10. Interp-baseline PMD runs: the same two-block PMD as steps 6-7 with the plain
+#     interpolation baseline (linear in time, bicubic in space) in place of V3, with flat
+#     and with OU r noise, 20 epochs each. Own calibration (no V3: larger, longer-
+#     correlated residuals); CPU, ~30 min. Then both runs one after the other, queued
+#     behind any training on GPUs 0-3 (e.g. RSTT), same holder handling.
+python -I configs/experiments/2026-11-26-video-pmd-firebench/calibrate_interp.py
+bash configs/experiments/2026-11-26-video-pmd-firebench/train_interp.sh
 ```
 
 **V3 adaptation** (branch `firebench-adapt` of `~/Projects/v3`):

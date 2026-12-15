@@ -1,5 +1,7 @@
-"""Write small test-set inference configs for the two finished PMD runs (V3 + OU,
-V3 + flat): test_inference_small_<model>_<case>.yaml, one per model and fire.
+"""Write test-set inference configs for the two finished PMD runs (V3 + OU, V3 + flat),
+one per model and fire:
+- small (default): test_inference_small_<model>_<case>.yaml, a first look;
+- --full: inference_full/test_inference_full_<model>_<case>.yaml, the whole test set.
 
 fme.downscaling.video_inference writes one zarr indexed by time, and every FireBench
 fire has the same time axis, so each run covers one fire. The subset is small on
@@ -13,8 +15,15 @@ coarse units; FireBench's coarse and fine stds differ (theta_1p5m 132.7 vs 135.0
 about -11 K at 1000 K), and this converts it to fine units at generation time. No
 retraining needed (scripts/video_pmd_eval/COARSE_BLOCK_UNITS.md).
 
+Full test set: all 13 test fires (u18), every frame a clip can reach (tumbling clips
+starting at frames 0, 8, ..., 136, i.e. 18 clips; output frames 0-144 of 0-150, since a
+clip starting at 144 would need frames up to 152), 4 members generated together
+(ensemble_chunk_size 4).
+
     python -I make_inference_config.py
     bash run_inference_small.sh      # GPU 7 by default
+    python -I make_inference_config.py --full
+    bash run_inference_full.sh       # GPUs 0 (V3 + OU) and 1 (V3 + flat)
 """
 
 import importlib.util
@@ -42,30 +51,46 @@ CASES = {"ramp0": 0, "ramp15": 6}
 START_TIME = "2000-01-01 00:05:22"
 STOP_TIME = "2000-01-01 00:05:37"
 N_ENSEMBLE = 4
+# Full test set: every u18 fire (case axis order of test_*.zarr), frames 0-144
+# (00:04:10-00:06:34): clips start at 0, 8, ..., 136 and the last one ends at 144.
+FULL_CASES = {
+    f"ramp{slope}": i
+    for i, slope in enumerate(
+        ["0", "2.5", "5", "7.5", "10", "12.5", "15", "17.5", "20", "22.5", "25",
+         "27.5", "30"]
+    )
+}
+FULL_START_TIME = "2000-01-01 00:04:10"
+FULL_STOP_TIME = "2000-01-01 00:06:34"
+MODES = {  # mode -> cases, time subset, members per forward pass
+    "small": (CASES, START_TIME, STOP_TIME, 1),
+    "full": (FULL_CASES, FULL_START_TIME, FULL_STOP_TIME, 4),
+}
 
 
-def _source(res: str, case: int) -> dict:
+def _source(res: str, case: int, start: str, stop: str) -> dict:
     return {
         "data_path": mc.DATA,
         "file_pattern": f"test_{res}.zarr",
         "engine": "zarr",
         "isel": {"case": case},
-        "subset": {"start_time": START_TIME, "stop_time": STOP_TIME},
+        "subset": {"start_time": start, "stop_time": stop},
     }
 
 
-def _config(model: str, case_name: str) -> dict:
+def _config(model: str, case_name: str, mode: str = "small") -> dict:
     train_yaml, run_dir = MODELS[model]
     with open(f"{HERE}/{train_yaml}") as f:
         train = yaml.safe_load(f)
-    case = CASES[case_name]
+    cases, start, stop, chunk = MODES[mode]
+    case = cases[case_name]
     out_dir = f"{RUNS}/eval-firebench-v3-{model}"
     return {
         "checkpoint_path": f"{run_dir}/checkpoints/best.ckpt",
-        "experiment_dir": f"{out_dir}/logs-small-{case_name}",
-        "output_path": f"{out_dir}/test-small-{case_name}-ens{N_ENSEMBLE}.zarr",
+        "experiment_dir": f"{out_dir}/logs-{mode}-{case_name}",
+        "output_path": f"{out_dir}/test-{mode}-{case_name}-ens{N_ENSEMBLE}.zarr",
         "n_ensemble": N_ENSEMBLE,
-        "ensemble_chunk_size": 1,
+        "ensemble_chunk_size": chunk,
         "use_ema": True,  # training validated with the EMA weights
         "resume": True,
         "divide_generation": True,
@@ -79,14 +104,14 @@ def _config(model: str, case_name: str) -> dict:
             "log_to_wandb": False,
             "log_to_file": True,
             "project": "ace-temporal-interp",
-            "name": f"firebench-v3-{model}-test-small-{case_name}",
+            "name": f"firebench-v3-{model}-test-{mode}-{case_name}",
             "entity": "ai2cm",
         },
         "data": {
             "n_timesteps": 9,
             "time_stride": 8,  # tumbling clips: one per 8 s, sharing endpoints
-            "fine": [_source("fine", case)],
-            "coarse": [_source("coarse", case)],
+            "fine": [_source("fine", case, start, stop)],
+            "coarse": [_source("coarse", case, start, stop)],
             "batch_size": 1,
             "num_data_workers": 0,
             "strict_ensemble": False,
@@ -98,18 +123,27 @@ def _config(model: str, case_name: str) -> dict:
 
 
 def main() -> int:
+    mode = "full" if "--full" in sys.argv[1:] else "small"
+    out_dir = f"{HERE}/inference_full" if mode == "full" else HERE
+    os.makedirs(out_dir, exist_ok=True)
     for model in MODELS:
-        for case_name in CASES:
-            path = f"{HERE}/test_inference_small_{model}_{case_name}.yaml"
+        for case_name in MODES[mode][0]:
+            path = f"{out_dir}/test_inference_{mode}_{model}_{case_name}.yaml"
+            if mode == "small":
+                what = "clips at frames 72 and 80"
+                run = "run_inference_small.sh"
+            else:
+                what = "clips at frames 0, 8, ..., 136 (18 clips, frames 0-144)"
+                run = "run_inference_full.sh"
             header = (
                 "# GENERATED by make_inference_config.py -- edit that script, not this"
                 " file.\n"
-                f"# V3 + {model} PMD, test fire u18/{case_name}, clips at frames 72 and 80,"
-                f" {N_ENSEMBLE} members. Run: bash run_inference_small.sh\n"
+                f"# V3 + {model} PMD, test fire u18/{case_name}, {what},"
+                f" {N_ENSEMBLE} members. Run: bash {run}\n"
             )
             with open(path, "w") as f:
                 f.write(header)
-                yaml.safe_dump(_config(model, case_name), f, sort_keys=False)
+                yaml.safe_dump(_config(model, case_name, mode), f, sort_keys=False)
             print(f"wrote {path}")
     return 0
 
