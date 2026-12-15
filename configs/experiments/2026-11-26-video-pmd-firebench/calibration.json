@@ -1,0 +1,30 @@
+{
+ "r_sigma_data_by_channel": {
+  "u_10m": 0.1314,
+  "v_10m": 0.4359,
+  "theta_10m": 0.4246,
+  "fire_temp_excess": 0.0202,
+  "theta_1p5m": 0.1786
+ },
+ "d_sigma_data_by_channel": {
+  "u_10m": 0.0673,
+  "v_10m": 0.1827,
+  "theta_10m": 0.2692,
+  "fire_temp_excess": 0.0301,
+  "theta_1p5m": 0.1421
+ },
+ "r_kernel_length_scale_by_channel": {
+  "u_10m": 0.09,
+  "v_10m": 0.07,
+  "theta_10m": 0.035,
+  "fire_temp_excess": 0.36,
+  "theta_1p5m": 0.065
+ },
+ "_measured": {
+  "v3_checkpoint": "/data/pmd/v3_baseline/v3_firebench.pt",
+  "n_batches_per_split": 250,
+  "covariances": "/data/pmd/v3_baseline/r_cov_firebench.npz",
+  "log": "/data/pmd/v3_baseline/r_statistics_firebench.log",
+  "date": "2026-11-29 19:44"
+ }
+}
