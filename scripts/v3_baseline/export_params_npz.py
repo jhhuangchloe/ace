@@ -1,6 +1,8 @@
 """Export a climate-V3 JAX checkpoint (``~/Projects/v3``) to a flat npz of numpy arrays.
 
-Run in the ``v3`` conda env (it needs jax to unpickle). The pickle is read with a
+Run in the ``v3`` conda env (it needs jax to unpickle). The normalization is read from
+the training data module of the V3 checkout: ``climate_data`` by default, or
+``V3_DATA_MODULE=firebench_data`` for a FireBench V3. The pickle is read with a
 restricted
 unpickler that only allows array / dict classes.
 
@@ -47,7 +49,10 @@ if __name__ == "__main__":
     flat["__step__"] = np.array(ckpt["step"])
     # normalization the model was trained with (climate_data.py of the V3 checkout)
     sys.path.insert(0, os.environ.get("V3_DIR", os.path.expanduser("~/Projects/v3")))
-    import climate_data as cd
+    # V3_DATA_MODULE=firebench_data for the FireBench V3 (train_firebench.py)
+    import importlib
+
+    cd = importlib.import_module(os.environ.get("V3_DATA_MODULE", "climate_data"))
 
     flat["__names__"] = np.array(cd.OUT_NAMES)
     flat["__means__"] = np.asarray(cd.MEANS, dtype=np.float64)
