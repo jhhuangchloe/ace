@@ -88,6 +88,9 @@ bash configs/experiments/2026-11-26-video-pmd-firebench/run_inference_small.sh
 #    on GPU 0 and V3 + flat on GPU 1 at once, fires one after another (PAIRS to change).
 python -I configs/experiments/2026-11-26-video-pmd-firebench/make_inference_config.py --full
 bash configs/experiments/2026-11-26-video-pmd-firebench/run_inference_full.sh
+#    RSTT-S on the same full test set (1 member, deterministic; fine-tuned best.ckpt)
+#    -> /data/pmd/runs/eval-firebench-rstt/:
+PAIRS="0:rstt" bash configs/experiments/2026-11-26-video-pmd-firebench/run_inference_full.sh
 
 # 10. Interp-baseline PMD runs: the same two-block PMD as steps 6-7 with the plain
 #     interpolation baseline (linear in time, bicubic in space) in place of V3, with flat
